@@ -785,6 +785,7 @@ getgenv().STRN_Core = {
     getRoot = getRoot,
     showToast = showToast,
     enableDrag = enableDrag,
+    isIconLocked = function() return isIconLocked end,
     createCategoryLabel = createCategoryLabel,
     createStandardBtn = createStandardBtn,
     addToggleRow = addDescToggleRow,
@@ -1356,8 +1357,9 @@ modeCardCorner.Parent = modeCard
 
 local modeOptions = {
     { id = "Classic", label = "🌀 Classic" },
-    { id = "MajuMundur", label = "↕️ Maju-Mundur" },
-    { id = "Abstrak", label = "🔀 Abstrak" }
+    { id = "MajuMundur", label = "↕️ Maju" },
+    { id = "Abstrak", label = "🔀 Abstrak" },
+    { id = "Helicopter", label = "🚁 Heli" }
 }
 local modeButtons = {}
 
@@ -1369,8 +1371,8 @@ end
 
 for i, opt in ipairs(modeOptions) do
     local mBtn = Instance.new("TextButton")
-    mBtn.Size = UDim2.new(1 / 3, -6, 0, 28)
-    mBtn.Position = UDim2.new((i - 1) / 3, 4, 0.5, -14)
+    mBtn.Size = UDim2.new(1 / 4, -5, 0, 28)
+    mBtn.Position = UDim2.new((i - 1) / 4, 3, 0.5, -14)
     mBtn.BackgroundColor3 = (opt.id == Shared.orbitMode) and ACCENT_BLUE or BUTTON_BG
     mBtn.BorderSizePixel = 0
     mBtn.Text = opt.label
@@ -1457,32 +1459,37 @@ Shared.orbitToggleBtn.MouseButton1Click:Connect(function()
                 Shared.orbitAngle = Shared.orbitAngle + (dt * Shared.orbitSpeed * 2.5)
                 local targetPos
 
-                if Shared.orbitMode == "MajuMundur" then
-                    -- Gerak maju-mundur searah hadap avatar target
-                    local dist = math.sin(Shared.orbitAngle) * 8
-                    targetPos = tRoot.Position + (tRoot.CFrame.LookVector * dist) + Vector3.new(0, 1.5, 0)
-                elseif Shared.orbitMode == "Abstrak" then
-                    -- Posisi terus berganti secara acak di sekitar target
-                    Shared.abstractTimer = Shared.abstractTimer + dt
-                    local interval = math.max(0.05, 0.35 - (Shared.orbitSpeed * 0.03))
-                    if Shared.abstractTimer >= interval then
-                        Shared.abstractTimer = 0
-                        local rx = math.random(-10, 10)
-                        local ry = math.random(-2, 8)
-                        local rz = math.random(-10, 10)
-                        Shared.abstractOffset = Vector3.new(rx, ry, rz)
-                    end
-                    targetPos = tRoot.Position + Shared.abstractOffset
+                if Shared.orbitMode == "Helicopter" then
+                    -- Terlentang berputar tepat di atas kepala target
+                    targetPos = tRoot.Position + Vector3.new(0, 4.5, 0)
+                    myRoot.CFrame = CFrame.new(targetPos) * CFrame.Angles(0, Shared.orbitAngle, 0) * CFrame.Angles(math.rad(90), 0, 0)
                 else
-                    -- Classic circular orbit
-                    local radius = 8
-                    local x = tRoot.Position.X + math.cos(Shared.orbitAngle) * radius
-                    local z = tRoot.Position.Z + math.sin(Shared.orbitAngle) * radius
-                    local y = tRoot.Position.Y + 2
-                    targetPos = Vector3.new(x, y, z)
+                    if Shared.orbitMode == "MajuMundur" then
+                        -- Gerak maju-mundur searah hadap avatar target
+                        local dist = math.sin(Shared.orbitAngle) * 8
+                        targetPos = tRoot.Position + (tRoot.CFrame.LookVector * dist) + Vector3.new(0, 1.5, 0)
+                    elseif Shared.orbitMode == "Abstrak" then
+                        -- Posisi terus berganti secara acak di sekitar target
+                        Shared.abstractTimer = Shared.abstractTimer + dt
+                        local interval = math.max(0.05, 0.35 - (Shared.orbitSpeed * 0.03))
+                        if Shared.abstractTimer >= interval then
+                            Shared.abstractTimer = 0
+                            local rx = math.random(-10, 10)
+                            local ry = math.random(-2, 8)
+                            local rz = math.random(-10, 10)
+                            Shared.abstractOffset = Vector3.new(rx, ry, rz)
+                        end
+                        targetPos = tRoot.Position + Shared.abstractOffset
+                    else
+                        -- Classic circular orbit
+                        local radius = 8
+                        local x = tRoot.Position.X + math.cos(Shared.orbitAngle) * radius
+                        local z = tRoot.Position.Z + math.sin(Shared.orbitAngle) * radius
+                        local y = tRoot.Position.Y + 2
+                        targetPos = Vector3.new(x, y, z)
+                    end
+                    myRoot.CFrame = CFrame.new(targetPos, tRoot.Position)
                 end
-
-                myRoot.CFrame = CFrame.new(targetPos, tRoot.Position)
                 myRoot.AssemblyLinearVelocity = Vector3.zero
             end
         end)
