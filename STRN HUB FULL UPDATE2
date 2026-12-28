@@ -1316,4 +1316,3 @@ gui.Destroying:Connect(function()
     if infJumpConn then infJumpConn:Disconnect() end
     if antiAFKConn then antiAFKConn:Disconnect() end
 end)
-w
