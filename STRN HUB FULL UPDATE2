@@ -1,5 +1,6 @@
 -- ============================================================
--- SCRIPT 1: STRN HUB v2 (FIXED ORBIT/RIDE/TP CONFLICT + NEW MODES)
+-- STRN HUB v2 - MAIN CORE (AUTO-INJECT 2 FILE)
+-- Sidebar 7 Tab Langsung Kelihatan + Auto Load Waypoint Module
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -8,11 +9,15 @@ local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local Stats = game:GetService("Stats")
 local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 local Camera = workspace.CurrentCamera
+
+-- LINK RAW GITHUB MODUL WAYPOINT (GANTI JIKA NAMA FILE BERBEDA)
+local WAYPOINT_MODULE_URL = "https://raw.githubusercontent.com/WSTRN681/Waypoint-connection/refs/heads/main/Waypoint%20connection"
 
 local function getCharacter(targetP)
     targetP = targetP or Player
@@ -31,9 +36,15 @@ local function getRoot(cOrPlayer)
     return char and char:FindFirstChild("HumanoidRootPart")
 end
 
+-- PENYIMPAN STATUS TOGGLE GLOBAL
+getgenv().STRN_ToggleStates = getgenv().STRN_ToggleStates or {}
+local ToggleStates = getgenv().STRN_ToggleStates
+
 -- Hapus GUI lama jika ada
 local oldGui = PlayerGui:FindFirstChild("STRN HUB v2")
 if oldGui then oldGui:Destroy() end
+local oldBpGui = PlayerGui:FindFirstChild("STRN_BP_V2")
+if oldBpGui then oldBpGui:Destroy() end
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "STRN HUB v2"
@@ -54,6 +65,7 @@ local TEXT_MAIN = Color3.fromRGB(240, 240, 245)
 local TEXT_SUB = Color3.fromRGB(150, 150, 165)
 local SPECT_COLOR = Color3.fromRGB(235, 130, 35)
 local RIDE_COLOR = Color3.fromRGB(45, 175, 110)
+local YELLOW = Color3.fromRGB(255, 200, 50)
 
 local NORMAL_WIDTH = 450
 local COMPACT_WIDTH = 340
@@ -309,12 +321,18 @@ lockIconButton.MouseButton1Click:Connect(function()
     showToast("Icon STRN", isIconLocked and "Posisi icon dikunci" or "Posisi icon dibuka", isIconLocked and ACCENT_RED or ACCENT_GREEN)
 end)
 
--- SIDEBAR & CONTENT AREA
-local sidebar = Instance.new("Frame")
+-- SIDEBAR (SCROLLABLE UNTUK 7 TAB) & CONTENT AREA
+local sidebar = Instance.new("ScrollingFrame")
 sidebar.Name = "Sidebar"
 sidebar.Size = UDim2.new(0, 115, 1, -45)
 sidebar.Position = UDim2.fromOffset(8, 40)
 sidebar.BackgroundTransparency = 1
+sidebar.BorderSizePixel = 0
+sidebar.ScrollBarThickness = 2
+sidebar.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
+sidebar.AutomaticCanvasSize = Enum.AutomaticSize.Y
+sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
+sidebar.ScrollingDirection = Enum.ScrollingDirection.Y
 sidebar.ZIndex = 110
 sidebar.Parent = frame
 
@@ -332,7 +350,10 @@ local categoryData = {
     { id = "Hack", icon = "🎮", name = "Hack" },
     { id = "Player", icon = "👥", name = "Player" },
     { id = "Troll", icon = "🎭", name = "Troll" },
-    { id = "Server", icon = "🖥️", name = "Server" }
+    { id = "Way", icon = "📍", name = "Way" },
+    { id = "Act", icon = "⚡", name = "Act" },
+    { id = "Hop", icon = "🎯", name = "Hop" },
+    { id = "Gfx", icon = "🎨", name = "Gfx" }
 }
 
 compactButton.MouseButton1Click:Connect(function()
@@ -373,6 +394,10 @@ local function createPage()
     page.ScrollBarThickness = 3
     page.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
     page.CanvasSize = UDim2.new(0, 0, 0, 0)
+    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    page.ScrollingDirection = Enum.ScrollingDirection.Y
+    page.Active = true
+    page.Selectable = true
     page.Visible = false
     page.ZIndex = 115
     page.Parent = contentArea
@@ -383,18 +408,21 @@ local pages = {
     Hack = createPage(),
     Player = createPage(),
     Troll = createPage(),
-    Server = createPage()
+    Way = createPage(),
+    Act = createPage(),
+    Hop = createPage(),
+    Gfx = createPage()
 }
 
 for i, cat in ipairs(categoryData) do
     local tabBtn = Instance.new("TextButton")
-    tabBtn.Size = UDim2.new(1, 0, 0, 36)
-    tabBtn.Position = UDim2.fromOffset(0, (i - 1) * 42)
+    tabBtn.Size = UDim2.new(1, -2, 0, 34)
+    tabBtn.Position = UDim2.fromOffset(0, (i - 1) * 39)
     tabBtn.BackgroundColor3 = (i == 1) and ACCENT_BLUE or BUTTON_BG
     tabBtn.BorderSizePixel = 0
     tabBtn.Text = cat.icon .. "  " .. cat.name
     tabBtn.TextColor3 = TEXT_MAIN
-    tabBtn.TextSize = 12
+    tabBtn.TextSize = 11
     tabBtn.Font = Enum.Font.GothamBold
     tabBtn.AutoButtonColor = false
     tabBtn.ZIndex = 112
@@ -411,6 +439,41 @@ for i, cat in ipairs(categoryData) do
         tabBtn.BackgroundColor3 = ACCENT_BLUE
         for name, pg in pairs(pages) do pg.Visible = (name == cat.id) end
     end)
+end
+
+-- SHARED UI HELPERS
+local function createCategoryLabel(parent, text, yPosition)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -6, 0, 22)
+    lbl.Position = UDim2.fromOffset(0, yPosition)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = YELLOW
+    lbl.TextSize = 10
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 116
+    lbl.Parent = parent
+    return lbl
+end
+
+local function createStandardBtn(parent, text, yPos)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -6, 0, 34)
+    btn.Position = UDim2.fromOffset(0, yPos)
+    btn.BackgroundColor3 = BUTTON_BG
+    btn.BorderSizePixel = 0
+    btn.Text = text
+    btn.TextColor3 = TEXT_MAIN
+    btn.TextSize = 10
+    btn.Font = Enum.Font.GothamBold
+    btn.ZIndex = 116
+    btn.Parent = parent
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = btn
+    return btn
 end
 
 local function addToggleRow(parent, titleText, yPos, callback)
@@ -472,6 +535,81 @@ local function addToggleRow(parent, titleText, yPos, callback)
         setVisual(st)
         if callback then callback(st) end
     end
+end
+
+local function addDescToggleRow(parent, titleText, descText, yPos, callback)
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, -6, 0, 48)
+    card.Position = UDim2.fromOffset(0, yPos)
+    card.BackgroundColor3 = CARD_BG
+    card.BorderSizePixel = 0
+    card.ZIndex = 116
+    card.Parent = parent
+
+    local cardCorner = Instance.new("UICorner")
+    cardCorner.CornerRadius = UDim.new(0, 8)
+    cardCorner.Parent = card
+
+    local tLbl = Instance.new("TextLabel")
+    tLbl.Size = UDim2.new(1, -65, 0, 20)
+    tLbl.Position = UDim2.fromOffset(10, 4)
+    tLbl.BackgroundTransparency = 1
+    tLbl.Text = titleText
+    tLbl.TextColor3 = TEXT_MAIN
+    tLbl.TextSize = 11
+    tLbl.Font = Enum.Font.GothamBold
+    tLbl.TextXAlignment = Enum.TextXAlignment.Left
+    tLbl.ZIndex = 117
+    tLbl.Parent = card
+
+    local dLbl = Instance.new("TextLabel")
+    dLbl.Size = UDim2.new(1, -65, 0, 16)
+    dLbl.Position = UDim2.fromOffset(10, 24)
+    dLbl.BackgroundTransparency = 1
+    dLbl.Text = descText or ""
+    dLbl.TextColor3 = TEXT_SUB
+    dLbl.TextSize = 9
+    dLbl.Font = Enum.Font.Gotham
+    dLbl.TextXAlignment = Enum.TextXAlignment.Left
+    dLbl.ZIndex = 117
+    dLbl.Parent = card
+
+    local sw = Instance.new("TextButton")
+    sw.Size = UDim2.fromOffset(45, 22)
+    sw.Position = UDim2.new(1, -52, 0.5, -11)
+    sw.BackgroundColor3 = BUTTON_BG
+    sw.Text = "OFF"
+    sw.TextColor3 = ACCENT_RED
+    sw.TextSize = 10
+    sw.Font = Enum.Font.GothamBold
+    sw.AutoButtonColor = false
+    sw.ZIndex = 118
+    sw.Parent = card
+
+    local swCorner = Instance.new("UICorner")
+    swCorner.CornerRadius = UDim.new(0, 11)
+    swCorner.Parent = sw
+
+    local stateKey = "Toggle_" .. titleText
+    if ToggleStates[stateKey] == nil then ToggleStates[stateKey] = false end
+    local state = ToggleStates[stateKey]
+
+    local function refreshVisual(st)
+        sw.Text = st and "ON" or "OFF"
+        sw.TextColor3 = st and ACCENT_GREEN or ACCENT_RED
+        sw.BackgroundColor3 = st and ACCENT_BLUE or BUTTON_BG
+    end
+
+    refreshVisual(state)
+    if state and callback then task.spawn(function() callback(true) end) end
+
+    sw.MouseButton1Click:Connect(function()
+        state = not state
+        ToggleStates[stateKey] = state
+        refreshVisual(state)
+        showToast(titleText, state and "Status: Enabled" or "Status: Disabled", state and ACCENT_GREEN or ACCENT_RED)
+        if callback then task.spawn(function() callback(state) end) end
+    end)
 end
 
 local function addSliderRow(parent, titleText, yPos, minVal, maxVal, defaultVal, callback)
@@ -572,61 +710,87 @@ local function addSliderRow(parent, titleText, yPos, minVal, maxVal, defaultVal,
     end)
 end
 
--- FORWARD DECLARATION (SINKRONISASI ANTAR TAB: ORBIT <-> RIDE <-> TP)
-local spectatingPlayer = nil
-local spectatorConn = nil
-local ridingPlayer = nil
-local rideConn = nil
-local RIDE_OFFSET = Vector3.new(0, 4, 0)
+-- SHARED CROSS-TAB STATE
+local Shared = {
+    spectatingPlayer = nil,
+    spectatorConn = nil,
+    ridingPlayer = nil,
+    rideConn = nil,
+    RIDE_OFFSET = Vector3.new(0, 4, 0),
+    selectedOrbitTarget = nil,
+    orbitSpeed = 2.0,
+    orbitMode = "Classic",
+    isOrbiting = false,
+    orbitConn = nil,
+    orbitAngle = 0,
+    abstractTimer = 0,
+    abstractOffset = Vector3.new(0, 3, 6),
+    refreshPlayerList = nil,
+    orbitToggleBtn = nil,
+    stopFly = nil,
+    stopOrbit = nil,
+    stopSpectating = nil,
+    stopRide = nil,
+    cleanupHack = nil,
+}
 
-local selectedOrbitTarget = nil
-local orbitSpeed = 2.0
-local orbitMode = "Classic" -- "Classic" | "MajuMundur" | "Abstrak"
-local isOrbiting = false
-local orbitConn = nil
-local orbitAngle = 0
-local abstractTimer = 0
-local abstractOffset = Vector3.new(0, 3, 6)
-
-local refreshPlayerList
-local orbitToggleBtn
-
-local function stopSpectating(skipRefresh)
-    spectatingPlayer = nil
-    if spectatorConn then spectatorConn:Disconnect() spectatorConn = nil end
+Shared.stopSpectating = function(skipRefresh)
+    Shared.spectatingPlayer = nil
+    if Shared.spectatorConn then Shared.spectatorConn:Disconnect() Shared.spectatorConn = nil end
     Camera.CameraType = Enum.CameraType.Custom
     local hum = getHumanoid()
     if hum then Camera.CameraSubject = hum end
-    if not skipRefresh and refreshPlayerList then refreshPlayerList() end
+    if not skipRefresh and Shared.refreshPlayerList then Shared.refreshPlayerList() end
 end
 
-local function stopRide(skipRefresh)
-    ridingPlayer = nil
-    if rideConn then rideConn:Disconnect() rideConn = nil end
-    if not skipRefresh and refreshPlayerList then refreshPlayerList() end
+Shared.stopRide = function(skipRefresh)
+    Shared.ridingPlayer = nil
+    if Shared.rideConn then Shared.rideConn:Disconnect() Shared.rideConn = nil end
+    if not skipRefresh and Shared.refreshPlayerList then Shared.refreshPlayerList() end
 end
 
-local function stopOrbit(restoreCamera)
+Shared.stopOrbit = function(restoreCamera)
     if restoreCamera == nil then restoreCamera = true end
-    isOrbiting = false
-    if orbitConn then orbitConn:Disconnect() orbitConn = nil end
-    if orbitToggleBtn then
-        orbitToggleBtn.Text = "🌀 Start Orbit"
-        orbitToggleBtn.BackgroundColor3 = ACCENT_RED
+    Shared.isOrbiting = false
+    if Shared.orbitConn then Shared.orbitConn:Disconnect() Shared.orbitConn = nil end
+    if Shared.orbitToggleBtn then
+        Shared.orbitToggleBtn.Text = "🌀 Start Orbit"
+        Shared.orbitToggleBtn.BackgroundColor3 = ACCENT_RED
     end
-
     local hum = getHumanoid()
-    if hum then
-        hum.PlatformStand = false
-    end
-
-    if restoreCamera and not spectatingPlayer then
+    if hum then hum.PlatformStand = false end
+    if restoreCamera and not Shared.spectatingPlayer then
         Camera.CameraType = Enum.CameraType.Custom
         if hum then Camera.CameraSubject = hum end
     end
 end
 
--- ============================================================
+-- EXPOSE CORE KE getgenv() SUPAYA MODUL WAYPOINT BISA LANGSUNG INJECT TAB
+getgenv().STRN_Core = {
+    gui = gui,
+    pages = pages,
+    colors = {
+        BG_COLOR = BG_COLOR,
+        CARD_BG = CARD_BG,
+        BUTTON_BG = BUTTON_BG,
+        ACCENT_BLUE = ACCENT_BLUE,
+        ACCENT_GREEN = ACCENT_GREEN,
+        ACCENT_RED = ACCENT_RED,
+        TEXT_MAIN = TEXT_MAIN,
+        TEXT_SUB = TEXT_SUB,
+        YELLOW = YELLOW,
+    },
+    getCharacter = getCharacter,
+    getHumanoid = getHumanoid,
+    getRoot = getRoot,
+    showToast = showToast,
+    enableDrag = enableDrag,
+    createCategoryLabel = createCategoryLabel,
+    createStandardBtn = createStandardBtn,
+    addToggleRow = addDescToggleRow,
+}
+
+do
 -- 1. TAB HACK
 -- ============================================================
 local wallHackConn = nil
@@ -696,7 +860,7 @@ local function stopFly()
     if hum then
         hum.PlatformStand = false
         hum.AutoRotate = true
-        if not spectatingPlayer and not isOrbiting then
+        if not Shared.spectatingPlayer and not Shared.isOrbiting then
             Camera.CameraSubject = hum
         end
     end
@@ -768,7 +932,7 @@ local function startFly()
         if flySpinFlat then
             curHum.AutoRotate = false
             local anchor = ensureFlyCamAnchor(curRoot.Position + Vector3.new(0, 1.5, 0))
-            if not spectatingPlayer and not isOrbiting and Camera.CameraSubject ~= anchor then
+            if not Shared.spectatingPlayer and not Shared.isOrbiting and Camera.CameraSubject ~= anchor then
                 Camera.CameraSubject = anchor
             end
             -- Kecepatan putar disamakan dengan Orbit Speed maksimal (10 * 2.5 = 25 rad/s)
@@ -778,7 +942,7 @@ local function startFly()
         else
             destroyFlyCamAnchor()
             curHum.AutoRotate = true
-            if not spectatingPlayer and not isOrbiting and Camera.CameraSubject ~= curHum then
+            if not Shared.spectatingPlayer and not Shared.isOrbiting and Camera.CameraSubject ~= curHum then
                 Camera.CameraSubject = curHum
             end
             alignOrientation.CFrame = cameraCF
@@ -794,7 +958,7 @@ addToggleRow(pages.Hack, "🌀 Fly Terlentang Berputar", 96, function(state)
     flySpinFlat = state
     if state and not isFlying then
         updateFlyToggle(true)
-    elseif not state and not spectatingPlayer and not isOrbiting then
+    elseif not state and not Shared.spectatingPlayer and not Shared.isOrbiting then
         destroyFlyCamAnchor()
         local hum = getHumanoid()
         if hum then
@@ -847,11 +1011,20 @@ end)
 pages.Hack.CanvasSize = UDim2.new(0, 0, 0, 354)
 
 -- ============================================================
+Shared.stopFly = stopFly
+Shared.cleanupHack = function()
+    if wallHackConn then wallHackConn:Disconnect() end
+    if infJumpConn then infJumpConn:Disconnect() end
+    if antiAFKConn then antiAFKConn:Disconnect() end
+end
+end
+
+do
 -- 2. TAB PLAYER (MUTUAL EXCLUSIVE DENGAN ORBIT)
 -- ============================================================
 local playerScroll = pages.Player
 
-refreshPlayerList = function()
+Shared.refreshPlayerList = function()
     for _, child in ipairs(playerScroll:GetChildren()) do
         if child:IsA("Frame") then child:Destroy() end
     end
@@ -921,8 +1094,8 @@ refreshPlayerList = function()
             local spectBtn = Instance.new("TextButton")
             spectBtn.Size = UDim2.fromOffset(36, 26)
             spectBtn.Position = UDim2.new(1, -122, 0.5, -13)
-            spectBtn.BackgroundColor3 = (spectatingPlayer == targetP) and ACCENT_RED or SPECT_COLOR
-            spectBtn.Text = (spectatingPlayer == targetP) and "STOP" or "SPECT"
+            spectBtn.BackgroundColor3 = (Shared.spectatingPlayer == targetP) and ACCENT_RED or SPECT_COLOR
+            spectBtn.Text = (Shared.spectatingPlayer == targetP) and "STOP" or "SPECT"
             spectBtn.TextColor3 = TEXT_MAIN
             spectBtn.TextSize = 8
             spectBtn.Font = Enum.Font.GothamBold
@@ -935,35 +1108,35 @@ refreshPlayerList = function()
             sCorner.Parent = spectBtn
 
             spectBtn.MouseButton1Click:Connect(function()
-                if spectatingPlayer == targetP then
-                    stopSpectating(true)
+                if Shared.spectatingPlayer == targetP then
+                    Shared.stopSpectating(true)
                     showToast("Spectate", "Kamera kembali normal", ACCENT_BLUE)
                 else
                     -- Jika orbit sedang jalan, matikan orbit agar kamera tidak bentrok
-                    if isOrbiting then stopOrbit(false) end
-                    stopSpectating(true)
-                    spectatingPlayer = targetP
-                    spectatorConn = RunService.RenderStepped:Connect(function()
-                        if spectatingPlayer then
-                            local tHum = getHumanoid(spectatingPlayer)
+                    if Shared.isOrbiting then Shared.stopOrbit(false) end
+                    Shared.stopSpectating(true)
+                    Shared.spectatingPlayer = targetP
+                    Shared.spectatorConn = RunService.RenderStepped:Connect(function()
+                        if Shared.spectatingPlayer then
+                            local tHum = getHumanoid(Shared.spectatingPlayer)
                             if tHum then
                                 Camera.CameraSubject = tHum
                             end
                         else
-                            stopSpectating()
+                            Shared.stopSpectating()
                         end
                     end)
                     showToast("Spectate Target", "Mengamati " .. targetP.DisplayName, ACCENT_GREEN)
                 end
-                refreshPlayerList()
+                Shared.refreshPlayerList()
             end)
 
             -- RIDE (OTOMATIS MATIKAN ORBIT JIKA BERPINDAH DARI ORBIT)
             local rideBtn = Instance.new("TextButton")
             rideBtn.Size = UDim2.fromOffset(36, 26)
             rideBtn.Position = UDim2.new(1, -82, 0.5, -13)
-            rideBtn.BackgroundColor3 = (ridingPlayer == targetP) and ACCENT_RED or RIDE_COLOR
-            rideBtn.Text = (ridingPlayer == targetP) and "STOP" or "RIDE"
+            rideBtn.BackgroundColor3 = (Shared.ridingPlayer == targetP) and ACCENT_RED or RIDE_COLOR
+            rideBtn.Text = (Shared.ridingPlayer == targetP) and "STOP" or "RIDE"
             rideBtn.TextColor3 = TEXT_MAIN
             rideBtn.TextSize = 8
             rideBtn.Font = Enum.Font.GothamBold
@@ -976,33 +1149,33 @@ refreshPlayerList = function()
             rCorner.Parent = rideBtn
 
             rideBtn.MouseButton1Click:Connect(function()
-                if ridingPlayer == targetP then
-                    stopRide(true)
+                if Shared.ridingPlayer == targetP then
+                    Shared.stopRide(true)
                     showToast("Ride Player", "Berhenti menunggangi", ACCENT_BLUE)
                 else
-                    if isOrbiting then
-                        stopOrbit(true)
+                    if Shared.isOrbiting then
+                        Shared.stopOrbit(true)
                     end
-                    if spectatingPlayer then
-                        stopSpectating(true)
+                    if Shared.spectatingPlayer then
+                        Shared.stopSpectating(true)
                     end
-                    stopRide(true)
-                    ridingPlayer = targetP
-                    rideConn = RunService.Heartbeat:Connect(function()
-                        if ridingPlayer then
-                            local tRoot = getRoot(ridingPlayer)
+                    Shared.stopRide(true)
+                    Shared.ridingPlayer = targetP
+                    Shared.rideConn = RunService.Heartbeat:Connect(function()
+                        if Shared.ridingPlayer then
+                            local tRoot = getRoot(Shared.ridingPlayer)
                             local myRoot = getRoot()
                             if tRoot and myRoot then
-                                myRoot.CFrame = CFrame.new(tRoot.Position + RIDE_OFFSET)
+                                myRoot.CFrame = CFrame.new(tRoot.Position + Shared.RIDE_OFFSET)
                                 myRoot.AssemblyLinearVelocity = Vector3.zero
                             end
                         else
-                            stopRide()
+                            Shared.stopRide()
                         end
                     end)
                     showToast("Ride Player", "Menunggangi " .. targetP.DisplayName, ACCENT_GREEN)
                 end
-                refreshPlayerList()
+                Shared.refreshPlayerList()
             end)
 
             -- TP (OTOMATIS MATIKAN ORBIT & RIDE AGAR LANGSUNG PINDAH)
@@ -1023,8 +1196,8 @@ refreshPlayerList = function()
             tCorner.Parent = tpBtn
 
             tpBtn.MouseButton1Click:Connect(function()
-                if isOrbiting then stopOrbit(true) end
-                if ridingPlayer then stopRide(true) end
+                if Shared.isOrbiting then Shared.stopOrbit(true) end
+                if Shared.ridingPlayer then Shared.stopRide(true) end
                 local root = getRoot()
                 local tRoot = getRoot(targetP)
                 if root and tRoot then
@@ -1032,26 +1205,29 @@ refreshPlayerList = function()
                     root.AssemblyLinearVelocity = Vector3.zero
                     showToast("Teleport Player", "Teleport ke " .. targetP.DisplayName, ACCENT_BLUE)
                 end
-                refreshPlayerList()
+                Shared.refreshPlayerList()
             end)
         end
     end
     playerScroll.CanvasSize = UDim2.new(0, 0, 0, idx * 64)
 end
 
-refreshPlayerList()
-Players.PlayerAdded:Connect(refreshPlayerList)
+Shared.refreshPlayerList()
+Players.PlayerAdded:Connect(Shared.refreshPlayerList)
 Players.PlayerRemoving:Connect(function(p)
-    if spectatingPlayer == p then stopSpectating(true) end
-    if ridingPlayer == p then stopRide(true) end
-    if selectedOrbitTarget == p then
-        stopOrbit(true)
-        selectedOrbitTarget = nil
+    if Shared.spectatingPlayer == p then Shared.stopSpectating(true) end
+    if Shared.ridingPlayer == p then Shared.stopRide(true) end
+    if Shared.selectedOrbitTarget == p then
+        Shared.stopOrbit(true)
+        Shared.selectedOrbitTarget = nil
     end
-    refreshPlayerList()
+    Shared.refreshPlayerList()
 end)
 
 -- ============================================================
+end
+
+do
 -- 3. TAB TROLL (VARIASI ORBIT + OTOMATIS MATIKAN RIDE/SPECT)
 -- ============================================================
 local trollPage = pages.Troll
@@ -1151,7 +1327,7 @@ local function updateOrbitDropdown()
             uName.Parent = itemBtn
 
             itemBtn.MouseButton1Click:Connect(function()
-                selectedOrbitTarget = targetP
+                Shared.selectedOrbitTarget = targetP
                 dropBtn.Text = "   ▼ Target: " .. targetP.DisplayName
                 dropListFrame.Visible = false
             end)
@@ -1187,7 +1363,7 @@ local modeButtons = {}
 
 local function refreshModeButtons()
     for _, obj in ipairs(modeButtons) do
-        obj.Button.BackgroundColor3 = (orbitMode == obj.Id) and ACCENT_BLUE or BUTTON_BG
+        obj.Button.BackgroundColor3 = (Shared.orbitMode == obj.Id) and ACCENT_BLUE or BUTTON_BG
     end
 end
 
@@ -1195,7 +1371,7 @@ for i, opt in ipairs(modeOptions) do
     local mBtn = Instance.new("TextButton")
     mBtn.Size = UDim2.new(1 / 3, -6, 0, 28)
     mBtn.Position = UDim2.new((i - 1) / 3, 4, 0.5, -14)
-    mBtn.BackgroundColor3 = (opt.id == orbitMode) and ACCENT_BLUE or BUTTON_BG
+    mBtn.BackgroundColor3 = (opt.id == Shared.orbitMode) and ACCENT_BLUE or BUTTON_BG
     mBtn.BorderSizePixel = 0
     mBtn.Text = opt.label
     mBtn.TextColor3 = TEXT_MAIN
@@ -1212,55 +1388,55 @@ for i, opt in ipairs(modeOptions) do
     table.insert(modeButtons, { Id = opt.id, Button = mBtn })
 
     mBtn.MouseButton1Click:Connect(function()
-        orbitMode = opt.id
+        Shared.orbitMode = opt.id
         refreshModeButtons()
         showToast("Orbit Mode", "Mode diubah: " .. opt.label, ACCENT_BLUE)
     end)
 end
 
-addSliderRow(trollPage, "Orbit Speed", 98, 1, 10, 2, function(val) orbitSpeed = val end)
+addSliderRow(trollPage, "Orbit Speed", 98, 1, 10, 2, function(val) Shared.orbitSpeed = val end)
 
-orbitToggleBtn = Instance.new("TextButton")
-orbitToggleBtn.Size = UDim2.new(1, -6, 0, 42)
-orbitToggleBtn.Position = UDim2.fromOffset(0, 154)
-orbitToggleBtn.BackgroundColor3 = ACCENT_RED
-orbitToggleBtn.Text = "🌀 Start Orbit"
-orbitToggleBtn.TextColor3 = TEXT_MAIN
-orbitToggleBtn.TextSize = 12
-orbitToggleBtn.Font = Enum.Font.GothamBold
-orbitToggleBtn.AutoButtonColor = false
-orbitToggleBtn.ZIndex = 116
-orbitToggleBtn.Parent = trollPage
+Shared.orbitToggleBtn = Instance.new("TextButton")
+Shared.orbitToggleBtn.Size = UDim2.new(1, -6, 0, 42)
+Shared.orbitToggleBtn.Position = UDim2.fromOffset(0, 154)
+Shared.orbitToggleBtn.BackgroundColor3 = ACCENT_RED
+Shared.orbitToggleBtn.Text = "🌀 Start Orbit"
+Shared.orbitToggleBtn.TextColor3 = TEXT_MAIN
+Shared.orbitToggleBtn.TextSize = 12
+Shared.orbitToggleBtn.Font = Enum.Font.GothamBold
+Shared.orbitToggleBtn.AutoButtonColor = false
+Shared.orbitToggleBtn.ZIndex = 116
+Shared.orbitToggleBtn.Parent = trollPage
 
 local orbitCorner = Instance.new("UICorner")
 orbitCorner.CornerRadius = UDim.new(0, 8)
-orbitCorner.Parent = orbitToggleBtn
+orbitCorner.Parent = Shared.orbitToggleBtn
 
-orbitToggleBtn.MouseButton1Click:Connect(function()
-    if isOrbiting then
-        stopOrbit(true)
+Shared.orbitToggleBtn.MouseButton1Click:Connect(function()
+    if Shared.isOrbiting then
+        Shared.stopOrbit(true)
         showToast("Orbit Troll", "Orbit & Spectate Dihentikan", ACCENT_BLUE)
     else
-        if not selectedOrbitTarget then
+        if not Shared.selectedOrbitTarget then
             showToast("Orbit Troll", "Pilih target player dulu!", ACCENT_RED)
             return
         end
 
         -- OTOMATIS MATIKAN RIDE & SPECTATE SEBELUM MULAI ORBIT
-        if ridingPlayer then stopRide(true) end
-        if spectatingPlayer then stopSpectating(true) end
-        refreshPlayerList()
+        if Shared.ridingPlayer then Shared.stopRide(true) end
+        if Shared.spectatingPlayer then Shared.stopSpectating(true) end
+        Shared.refreshPlayerList()
 
-        isOrbiting = true
-        orbitToggleBtn.Text = "🛑 Stop Orbit"
-        orbitToggleBtn.BackgroundColor3 = ACCENT_BLUE
-        showToast("Orbit Troll", "Orbit (" .. orbitMode .. ") -> " .. selectedOrbitTarget.DisplayName, ACCENT_GREEN)
+        Shared.isOrbiting = true
+        Shared.orbitToggleBtn.Text = "🛑 Stop Orbit"
+        Shared.orbitToggleBtn.BackgroundColor3 = ACCENT_BLUE
+        showToast("Orbit Troll", "Orbit (" .. Shared.orbitMode .. ") -> " .. Shared.selectedOrbitTarget.DisplayName, ACCENT_GREEN)
 
-        orbitAngle = 0
-        abstractTimer = 0
-        orbitConn = RunService.Heartbeat:Connect(function(dt)
-            if not isOrbiting or not selectedOrbitTarget or not selectedOrbitTarget.Parent then
-                stopOrbit(true)
+        Shared.orbitAngle = 0
+        Shared.abstractTimer = 0
+        Shared.orbitConn = RunService.Heartbeat:Connect(function(dt)
+            if not Shared.isOrbiting or not Shared.selectedOrbitTarget or not Shared.selectedOrbitTarget.Parent then
+                Shared.stopOrbit(true)
                 return
             end
 
@@ -1269,39 +1445,39 @@ orbitToggleBtn.MouseButton1Click:Connect(function()
                 myHum.PlatformStand = true
             end
 
-            local targetHum = getHumanoid(selectedOrbitTarget)
+            local targetHum = getHumanoid(Shared.selectedOrbitTarget)
             if targetHum and Camera.CameraSubject ~= targetHum then
                 Camera.CameraSubject = targetHum
             end
 
             local myRoot = getRoot()
-            local tRoot = getRoot(selectedOrbitTarget)
+            local tRoot = getRoot(Shared.selectedOrbitTarget)
 
             if myRoot and tRoot then
-                orbitAngle = orbitAngle + (dt * orbitSpeed * 2.5)
+                Shared.orbitAngle = Shared.orbitAngle + (dt * Shared.orbitSpeed * 2.5)
                 local targetPos
 
-                if orbitMode == "MajuMundur" then
+                if Shared.orbitMode == "MajuMundur" then
                     -- Gerak maju-mundur searah hadap avatar target
-                    local dist = math.sin(orbitAngle) * 8
+                    local dist = math.sin(Shared.orbitAngle) * 8
                     targetPos = tRoot.Position + (tRoot.CFrame.LookVector * dist) + Vector3.new(0, 1.5, 0)
-                elseif orbitMode == "Abstrak" then
+                elseif Shared.orbitMode == "Abstrak" then
                     -- Posisi terus berganti secara acak di sekitar target
-                    abstractTimer = abstractTimer + dt
-                    local interval = math.max(0.05, 0.35 - (orbitSpeed * 0.03))
-                    if abstractTimer >= interval then
-                        abstractTimer = 0
+                    Shared.abstractTimer = Shared.abstractTimer + dt
+                    local interval = math.max(0.05, 0.35 - (Shared.orbitSpeed * 0.03))
+                    if Shared.abstractTimer >= interval then
+                        Shared.abstractTimer = 0
                         local rx = math.random(-10, 10)
                         local ry = math.random(-2, 8)
                         local rz = math.random(-10, 10)
-                        abstractOffset = Vector3.new(rx, ry, rz)
+                        Shared.abstractOffset = Vector3.new(rx, ry, rz)
                     end
-                    targetPos = tRoot.Position + abstractOffset
+                    targetPos = tRoot.Position + Shared.abstractOffset
                 else
                     -- Classic circular orbit
                     local radius = 8
-                    local x = tRoot.Position.X + math.cos(orbitAngle) * radius
-                    local z = tRoot.Position.Z + math.sin(orbitAngle) * radius
+                    local x = tRoot.Position.X + math.cos(Shared.orbitAngle) * radius
+                    local z = tRoot.Position.Z + math.sin(Shared.orbitAngle) * radius
                     local y = tRoot.Position.Y + 2
                     targetPos = Vector3.new(x, y, z)
                 end
@@ -1314,92 +1490,28 @@ orbitToggleBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ============================================================
--- 4. TAB SERVER
--- ============================================================
-local serverPage = pages.Server
-serverPage.CanvasSize = UDim2.new(0, 0, 0, 220)
+end
 
-local loadWpBtn = Instance.new("TextButton")
-loadWpBtn.Size = UDim2.new(1, -6, 0, 40)
-loadWpBtn.Position = UDim2.fromOffset(0, 0)
-loadWpBtn.BackgroundColor3 = ACCENT_BLUE
-loadWpBtn.Text = "📍 Load Waypoint Module"
-loadWpBtn.TextColor3 = TEXT_MAIN
-loadWpBtn.TextSize = 12
-loadWpBtn.Font = Enum.Font.GothamBold
-loadWpBtn.AutoButtonColor = false
-loadWpBtn.ZIndex = 116
-loadWpBtn.Parent = serverPage
-
-local wpCorner = Instance.new("UICorner")
-wpCorner.CornerRadius = UDim.new(0, 8)
-wpCorner.Parent = loadWpBtn
-
-local isBpLoaded = false
-loadWpBtn.MouseButton1Click:Connect(function()
-    closeMenu()
-    if not isBpLoaded then
-        isBpLoaded = true
-        showToast("Waypoint Module", "Memuat STRN Bypass...", ACCENT_BLUE)
-        loadWpBtn.Text = "📍 Toggle STRN BP Menu"
-        loadWpBtn.BackgroundColor3 = CARD_BG
-        task.spawn(function()
-            pcall(function()
-                loadstring(game:HttpGet("https://raw.githubusercontent.com/WSTRN681/Waypoint-connection/refs/heads/main/Waypoint%20connection"))()
-            end)
-        end)
-    else
-        if getgenv().ToggleSTRNBypass then getgenv().ToggleSTRNBypass() end
-    end
-end)
-
-local infoBox = Instance.new("Frame")
-infoBox.Size = UDim2.new(1, -6, 0, 110)
-infoBox.Position = UDim2.fromOffset(0, 48)
-infoBox.BackgroundColor3 = CARD_BG
-infoBox.BorderSizePixel = 0
-infoBox.ZIndex = 116
-infoBox.Parent = serverPage
-
-local infoCorner = Instance.new("UICorner")
-infoCorner.CornerRadius = UDim.new(0, 8)
-infoCorner.Parent = infoBox
-
-local infoText = Instance.new("TextLabel")
-infoText.Size = UDim2.new(1, -20, 1, 0)
-infoText.Position = UDim2.fromOffset(10, 0)
-infoText.BackgroundTransparency = 1
-infoText.Text = "Place ID : " .. tostring(game.PlaceId) .. "\nPlayers  : " .. tostring(#Players:GetPlayers()) .. "\nFPS      : -- FPS\nPing     : -- ms"
-infoText.TextColor3 = TEXT_SUB
-infoText.TextSize = 11
-infoText.Font = Enum.Font.GothamMedium
-infoText.TextXAlignment = Enum.TextXAlignment.Left
-infoText.ZIndex = 117
-infoText.Parent = infoBox
-
-task.spawn(function()
-    local fpsFrames, fpsTime = 0, 0
-    RunService.RenderStepped:Connect(function(dt)
-        fpsFrames = fpsFrames + 1
-        fpsTime = fpsTime + dt
-        if fpsTime >= 1 then
-            local fps = math.floor(fpsFrames / fpsTime)
-            fpsFrames, fpsTime = 0, 0
-            local ping = 0
-            pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
-            infoText.Text = "Place ID : " .. tostring(game.PlaceId) .. "\nPlayers  : " .. tostring(#Players:GetPlayers()) .. "\nFPS      : " .. tostring(fps) .. " FPS\nPing     : " .. tostring(ping) .. " ms"
-        end
-    end)
-end)
 
 pages.Hack.Visible = true
 
 gui.Destroying:Connect(function()
-    stopFly()
-    stopOrbit(true)
-    stopSpectating(true)
-    stopRide(true)
-    if wallHackConn then wallHackConn:Disconnect() end
-    if infJumpConn then infJumpConn:Disconnect() end
-    if antiAFKConn then antiAFKConn:Disconnect() end
+    if Shared.stopFly then Shared.stopFly() end
+    if Shared.stopOrbit then Shared.stopOrbit(true) end
+    if Shared.stopSpectating then Shared.stopSpectating(true) end
+    if Shared.stopRide then Shared.stopRide(true) end
+    if Shared.cleanupHack then Shared.cleanupHack() end
+end)
+
+-- AUTO-INJECT MODUL WAYPOINT (WAY, ACT, HOP, GFX) KE DALAM STRN HUB v2
+task.spawn(function()
+    local ok, err = pcall(function()
+        local src = game:HttpGet(WAYPOINT_MODULE_URL)
+        local fn = loadstring(src)
+        if fn then fn() end
+    end)
+    if not ok then
+        warn("[STRN] Gagal auto-load Waypoint module:", err)
+        showToast("Waypoint Module", "Gagal memuat otomatis!", ACCENT_RED)
+    end
 end)
