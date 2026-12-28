@@ -89,7 +89,7 @@ frameStroke.Parent = frame
 -- TOPBAR
 local titleLabel = Instance.new("TextLabel")
 titleLabel.Name = "TitleLabel"
-titleLabel.Size = UDim2.new(1, -120, 0, 36)
+titleLabel.Size = UDim2.new(1, -148, 0, 36)
 titleLabel.Position = UDim2.fromOffset(14, 2)
 titleLabel.BackgroundTransparency = 1
 titleLabel.Text = "STRN HUB v2"
@@ -99,6 +99,26 @@ titleLabel.Font = Enum.Font.GothamBold
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 titleLabel.ZIndex = 110
 titleLabel.Parent = frame
+
+local isIconLocked = false
+
+local lockIconButton = Instance.new("TextButton")
+lockIconButton.Name = "LockIconButton"
+lockIconButton.Size = UDim2.fromOffset(28, 28)
+lockIconButton.Position = UDim2.new(1, -104, 0, 6)
+lockIconButton.BackgroundColor3 = ACCENT_GREEN
+lockIconButton.BorderSizePixel = 0
+lockIconButton.Text = "🔓"
+lockIconButton.TextColor3 = TEXT_MAIN
+lockIconButton.TextSize = 13
+lockIconButton.Font = Enum.Font.GothamBold
+lockIconButton.AutoButtonColor = false
+lockIconButton.ZIndex = 120
+lockIconButton.Parent = frame
+
+local lockIconCorner = Instance.new("UICorner")
+lockIconCorner.CornerRadius = UDim.new(0, 7)
+lockIconCorner.Parent = lockIconButton
 
 local compactButton = Instance.new("TextButton")
 compactButton.Size = UDim2.fromOffset(28, 28)
@@ -173,9 +193,13 @@ end
 
 closeButton.MouseButton1Click:Connect(closeMenu)
 
-local function enableDrag(dragObj, targetObj)
+local function enableDrag(dragObj, targetObj, canDragFn)
     local dragging, dragStart, startPos, moved = false, nil, nil, false
     dragObj.InputBegan:Connect(function(input)
+        if canDragFn and not canDragFn() then
+            moved = false
+            return
+        end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
             moved = false
@@ -188,6 +212,10 @@ local function enableDrag(dragObj, targetObj)
     end)
     UserInputService.InputChanged:Connect(function(input)
         if not dragging then return end
+        if canDragFn and not canDragFn() then
+            dragging = false
+            return
+        end
         if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
             local delta = input.Position - dragStart
             if math.abs(delta.X) > 5 or math.abs(delta.Y) > 5 then moved = true end
@@ -198,7 +226,7 @@ local function enableDrag(dragObj, targetObj)
 end
 
 enableDrag(titleLabel, frame)
-local isIconMoved = enableDrag(openButton, openButton)
+local isIconMoved = enableDrag(openButton, openButton, function() return not isIconLocked end)
 openButton.MouseButton1Click:Connect(function()
     if isIconMoved() then return end
     openMenu()
@@ -273,6 +301,13 @@ local function showToast(titleText, descText, accentColor)
         tFade.Completed:Connect(function() toast:Destroy() end)
     end)
 end
+
+lockIconButton.MouseButton1Click:Connect(function()
+    isIconLocked = not isIconLocked
+    lockIconButton.Text = isIconLocked and "🔒" or "🔓"
+    lockIconButton.BackgroundColor3 = isIconLocked and ACCENT_RED or ACCENT_GREEN
+    showToast("Icon STRN", isIconLocked and "Posisi icon dikunci" or "Posisi icon dibuka", isIconLocked and ACCENT_RED or ACCENT_GREEN)
+end)
 
 -- SIDEBAR & CONTENT AREA
 local sidebar = Instance.new("Frame")
@@ -621,7 +656,34 @@ local flySpeed = 50
 local flySpinFlat = false -- false = normal, true = terlentang/datar berputar
 local flySpinAngle = 0
 local linearVelocity, alignOrientation, attachment = nil, nil, nil
+local flyCamAnchor = nil
 local flyConn = nil
+
+local function destroyFlyCamAnchor()
+    if flyCamAnchor then
+        pcall(function() flyCamAnchor:Destroy() end)
+        flyCamAnchor = nil
+    end
+end
+
+local function ensureFlyCamAnchor(pos)
+    if not flyCamAnchor or not flyCamAnchor.Parent then
+        local anchor = Instance.new("Part")
+        anchor.Name = "STRN_FlyCamAnchor"
+        anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+        anchor.Transparency = 1
+        anchor.Anchored = true
+        anchor.CanCollide = false
+        anchor.CanQuery = false
+        anchor.CanTouch = false
+        anchor.CFrame = CFrame.new(pos)
+        anchor.Parent = workspace
+        flyCamAnchor = anchor
+    else
+        flyCamAnchor.CFrame = CFrame.new(pos)
+    end
+    return flyCamAnchor
+end
 
 local function stopFly()
     isFlying = false
@@ -629,8 +691,15 @@ local function stopFly()
     if linearVelocity then linearVelocity:Destroy() linearVelocity = nil end
     if alignOrientation then alignOrientation:Destroy() alignOrientation = nil end
     if attachment then attachment:Destroy() attachment = nil end
+    destroyFlyCamAnchor()
     local hum = getHumanoid()
-    if hum then hum.PlatformStand = false end
+    if hum then
+        hum.PlatformStand = false
+        hum.AutoRotate = true
+        if not spectatingPlayer and not isOrbiting then
+            Camera.CameraSubject = hum
+        end
+    end
 end
 
 local function startFly()
@@ -697,10 +766,21 @@ local function startFly()
         linearVelocity.VectorVelocity = flyVector
 
         if flySpinFlat then
-            flySpinAngle = flySpinAngle + (dt * math.rad(360) * 1.5)
+            curHum.AutoRotate = false
+            local anchor = ensureFlyCamAnchor(curRoot.Position + Vector3.new(0, 1.5, 0))
+            if not spectatingPlayer and not isOrbiting and Camera.CameraSubject ~= anchor then
+                Camera.CameraSubject = anchor
+            end
+            -- Kecepatan putar disamakan dengan Orbit Speed maksimal (10 * 2.5 = 25 rad/s)
+            flySpinAngle = flySpinAngle + (dt * 10 * 2.5)
             -- Posisi terlentang/datar (rotasi X +90 derajat) sambil berputar pada sumbu Y dunia
             alignOrientation.CFrame = CFrame.Angles(0, flySpinAngle, 0) * CFrame.Angles(math.rad(90), 0, 0)
         else
+            destroyFlyCamAnchor()
+            curHum.AutoRotate = true
+            if not spectatingPlayer and not isOrbiting and Camera.CameraSubject ~= curHum then
+                Camera.CameraSubject = curHum
+            end
             alignOrientation.CFrame = cameraCF
         end
     end)
@@ -714,6 +794,13 @@ addToggleRow(pages.Hack, "🌀 Fly Terlentang Berputar", 96, function(state)
     flySpinFlat = state
     if state and not isFlying then
         updateFlyToggle(true)
+    elseif not state and not spectatingPlayer and not isOrbiting then
+        destroyFlyCamAnchor()
+        local hum = getHumanoid()
+        if hum then
+            hum.AutoRotate = true
+            Camera.CameraSubject = hum
+        end
     end
 end)
 
