@@ -1,5 +1,5 @@
 -- ============================================================
--- SCRIPT 1: STRN HUB v2 (AUTO-REATTACH ORBIT & RIDE ON RESPAWN)
+-- SCRIPT 1: STRN HUB v2 (FIXED ORBIT/RIDE/TP CONFLICT + NEW MODES)
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -14,21 +14,21 @@ local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 local Camera = workspace.CurrentCamera
 
-local function getCharacter(targetP) 
-    targetP = targetP or Player 
-    return targetP.Character 
+local function getCharacter(targetP)
+    targetP = targetP or Player
+    return targetP and targetP.Character or nil
 end
 
-local function getHumanoid(cOrPlayer) 
+local function getHumanoid(cOrPlayer)
     local char = (typeof(cOrPlayer) == "Instance" and cOrPlayer:IsA("Player")) and cOrPlayer.Character or cOrPlayer
-    char = char or getCharacter() 
-    return char and char:FindFirstChildOfClass("Humanoid") 
+    char = char or getCharacter()
+    return char and char:FindFirstChildOfClass("Humanoid")
 end
 
-local function getRoot(cOrPlayer) 
+local function getRoot(cOrPlayer)
     local char = (typeof(cOrPlayer) == "Instance" and cOrPlayer:IsA("Player")) and cOrPlayer.Character or cOrPlayer
-    char = char or getCharacter() 
-    return char and char:FindFirstChild("HumanoidRootPart") 
+    char = char or getCharacter()
+    return char and char:FindFirstChild("HumanoidRootPart")
 end
 
 -- Hapus GUI lama jika ada
@@ -47,7 +47,6 @@ gui.Parent = PlayerGui
 local BG_COLOR = Color3.fromRGB(18, 18, 24)
 local CARD_BG = Color3.fromRGB(28, 28, 36)
 local BUTTON_BG = Color3.fromRGB(35, 35, 45)
-local BUTTON_HOVER = Color3.fromRGB(50, 50, 60)
 local ACCENT_BLUE = Color3.fromRGB(35, 125, 255)
 local ACCENT_GREEN = Color3.fromRGB(45, 180, 100)
 local ACCENT_RED = Color3.fromRGB(220, 50, 60)
@@ -313,7 +312,7 @@ compactButton.MouseButton1Click:Connect(function()
 
     local tweenFrame = TweenService:Create(frame, tweenInfo, { Size = UDim2.fromOffset(targetWidth, MENU_HEIGHT) })
     local tweenSidebar = TweenService:Create(sidebar, tweenInfo, { Size = UDim2.new(0, targetSidebarWidth, 1, -45) })
-    local tweenContent = TweenService:Create(contentArea, tweenInfo, { 
+    local tweenContent = TweenService:Create(contentArea, tweenInfo, {
         Size = UDim2.new(1, -(targetContentOffset + 8), 1, -45),
         Position = UDim2.fromOffset(targetContentOffset, 40)
     })
@@ -538,6 +537,60 @@ local function addSliderRow(parent, titleText, yPos, minVal, maxVal, defaultVal,
     end)
 end
 
+-- FORWARD DECLARATION (SINKRONISASI ANTAR TAB: ORBIT <-> RIDE <-> TP)
+local spectatingPlayer = nil
+local spectatorConn = nil
+local ridingPlayer = nil
+local rideConn = nil
+local RIDE_OFFSET = Vector3.new(0, 4, 0)
+
+local selectedOrbitTarget = nil
+local orbitSpeed = 2.0
+local orbitMode = "Classic" -- "Classic" | "MajuMundur" | "Abstrak"
+local isOrbiting = false
+local orbitConn = nil
+local orbitAngle = 0
+local abstractTimer = 0
+local abstractOffset = Vector3.new(0, 3, 6)
+
+local refreshPlayerList
+local orbitToggleBtn
+
+local function stopSpectating(skipRefresh)
+    spectatingPlayer = nil
+    if spectatorConn then spectatorConn:Disconnect() spectatorConn = nil end
+    Camera.CameraType = Enum.CameraType.Custom
+    local hum = getHumanoid()
+    if hum then Camera.CameraSubject = hum end
+    if not skipRefresh and refreshPlayerList then refreshPlayerList() end
+end
+
+local function stopRide(skipRefresh)
+    ridingPlayer = nil
+    if rideConn then rideConn:Disconnect() rideConn = nil end
+    if not skipRefresh and refreshPlayerList then refreshPlayerList() end
+end
+
+local function stopOrbit(restoreCamera)
+    if restoreCamera == nil then restoreCamera = true end
+    isOrbiting = false
+    if orbitConn then orbitConn:Disconnect() orbitConn = nil end
+    if orbitToggleBtn then
+        orbitToggleBtn.Text = "🌀 Start Orbit"
+        orbitToggleBtn.BackgroundColor3 = ACCENT_RED
+    end
+
+    local hum = getHumanoid()
+    if hum then
+        hum.PlatformStand = false
+    end
+
+    if restoreCamera and not spectatingPlayer then
+        Camera.CameraType = Enum.CameraType.Custom
+        if hum then Camera.CameraSubject = hum end
+    end
+end
+
 -- ============================================================
 -- 1. TAB HACK
 -- ============================================================
@@ -565,6 +618,8 @@ end)
 
 local isFlying = false
 local flySpeed = 50
+local flySpinFlat = false -- false = normal, true = terlentang/datar berputar
+local flySpinAngle = 0
 local linearVelocity, alignOrientation, attachment = nil, nil, nil
 local flyConn = nil
 
@@ -585,6 +640,7 @@ local function startFly()
     if not root or not hum then return end
 
     isFlying = true
+    flySpinAngle = 0
     hum.PlatformStand = true
 
     attachment = Instance.new("Attachment")
@@ -606,22 +662,30 @@ local function startFly()
     alignOrientation.CFrame = root.CFrame
     alignOrientation.Parent = root
 
-    flyConn = RunService.RenderStepped:Connect(function()
-        if not isFlying or not getRoot() or not getHumanoid() then
+    flyConn = RunService.RenderStepped:Connect(function(dt)
+        local curRoot = getRoot()
+        local curHum = getHumanoid()
+        if not isFlying or not curRoot or not curHum then
             stopFly()
             return
         end
-        hum.PlatformStand = true
-        local moveDir = hum.MoveDirection
+        curHum.PlatformStand = true
+        local moveDir = curHum.MoveDirection
         local cameraCF = Camera.CFrame
         local flyVector = Vector3.zero
 
         if moveDir.Magnitude > 0 then
-            local cameraForward = cameraCF.LookVector
-            local cameraRight = cameraCF.RightVector
-            local forwardDot = moveDir:Dot(cameraCF.LookVector * Vector3.new(1, 0, 1).Unit)
-            local rightDot = moveDir:Dot(cameraCF.RightVector * Vector3.new(1, 0, 1).Unit)
-            flyVector = (cameraForward * forwardDot + cameraRight * rightDot).Unit * flySpeed
+            local flatLook = Vector3.new(cameraCF.LookVector.X, 0, cameraCF.LookVector.Z)
+            local flatRight = Vector3.new(cameraCF.RightVector.X, 0, cameraCF.RightVector.Z)
+            local lookUnit = flatLook.Magnitude > 0.001 and flatLook.Unit or Vector3.new(0, 0, -1)
+            local rightUnit = flatRight.Magnitude > 0.001 and flatRight.Unit or Vector3.new(1, 0, 0)
+
+            local forwardDot = moveDir:Dot(lookUnit)
+            local rightDot = moveDir:Dot(rightUnit)
+            local combined = (cameraCF.LookVector * forwardDot + cameraCF.RightVector * rightDot)
+            if combined.Magnitude > 0.001 then
+                flyVector = combined.Unit * flySpeed
+            end
         end
 
         if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
@@ -631,12 +695,26 @@ local function startFly()
         end
 
         linearVelocity.VectorVelocity = flyVector
-        alignOrientation.CFrame = cameraCF
+
+        if flySpinFlat then
+            flySpinAngle = flySpinAngle + (dt * math.rad(360) * 1.5)
+            -- Posisi terlentang/datar (rotasi X +90 derajat) sambil berputar pada sumbu Y dunia
+            alignOrientation.CFrame = CFrame.Angles(0, flySpinAngle, 0) * CFrame.Angles(math.rad(90), 0, 0)
+        else
+            alignOrientation.CFrame = cameraCF
+        end
     end)
 end
 
 local updateFlyToggle = addToggleRow(pages.Hack, "🕊️ Fly Mode [E]", 48, function(state)
     if state then startFly() else stopFly() end
+end)
+
+addToggleRow(pages.Hack, "🌀 Fly Terlentang Berputar", 96, function(state)
+    flySpinFlat = state
+    if state and not isFlying then
+        updateFlyToggle(true)
+    end
 end)
 
 UserInputService.InputBegan:Connect(function(input, gpe)
@@ -647,14 +725,14 @@ UserInputService.InputBegan:Connect(function(input, gpe)
     end
 end)
 
-addSliderRow(pages.Hack, "🕊️ Fly Speed", 96, 10, 200, 50, function(val) flySpeed = val end)
-addSliderRow(pages.Hack, "💨 Walk Speed", 150, 16, 250, 16, function(val)
+addSliderRow(pages.Hack, "🕊️ Fly Speed", 144, 10, 200, 50, function(val) flySpeed = val end)
+addSliderRow(pages.Hack, "💨 Walk Speed", 198, 16, 250, 16, function(val)
     local hum = getHumanoid()
     if hum then hum.WalkSpeed = val end
 end)
 
 local infJumpConn = nil
-addToggleRow(pages.Hack, "🦘 Infinite Jump", 204, function(state)
+addToggleRow(pages.Hack, "🦘 Infinite Jump", 252, function(state)
     if infJumpConn then infJumpConn:Disconnect() infJumpConn = nil end
     if state then
         infJumpConn = UserInputService.JumpRequest:Connect(function()
@@ -665,13 +743,13 @@ addToggleRow(pages.Hack, "🦘 Infinite Jump", 204, function(state)
 end)
 
 local antiAFKConn = nil
-addToggleRow(pages.Hack, "🛌 Bedtime Anti-AFK", 252, function(state)
+addToggleRow(pages.Hack, "🛌 Bedtime Anti-AFK", 300, function(state)
     if antiAFKConn then antiAFKConn:Disconnect() antiAFKConn = nil end
     if state then
         antiAFKConn = RunService.Heartbeat:Connect(function()
             local root = getRoot()
             if root then
-                root.Velocity = Vector3.zero
+                root.AssemblyLinearVelocity = Vector3.zero
                 root.CFrame = root.CFrame + Vector3.new(0, 0, 0.01)
                 root.CFrame = root.CFrame - Vector3.new(0, 0, 0.01)
             end
@@ -679,33 +757,14 @@ addToggleRow(pages.Hack, "🛌 Bedtime Anti-AFK", 252, function(state)
     end
 end)
 
-pages.Hack.CanvasSize = UDim2.new(0, 0, 0, 310)
+pages.Hack.CanvasSize = UDim2.new(0, 0, 0, 354)
 
 -- ============================================================
--- 2. TAB PLAYER (REVISED: PERSISTENT RIDE ON RESPAWN)
+-- 2. TAB PLAYER (MUTUAL EXCLUSIVE DENGAN ORBIT)
 -- ============================================================
 local playerScroll = pages.Player
 
-local spectatingPlayer = nil
-local spectatorConn = nil
-local ridingPlayer = nil
-local rideConn = nil
-local RIDE_OFFSET = Vector3.new(0, 4, 0)
-
-local function stopSpectating()
-    spectatingPlayer = nil
-    if spectatorConn then spectatorConn:Disconnect() spectatorConn = nil end
-    Camera.CameraType = Enum.CameraType.Custom
-    local hum = getHumanoid()
-    if hum then Camera.CameraSubject = hum end
-end
-
-local function stopRide()
-    ridingPlayer = nil
-    if rideConn then rideConn:Disconnect() rideConn = nil end
-end
-
-local function refreshPlayerList()
+refreshPlayerList = function()
     for _, child in ipairs(playerScroll:GetChildren()) do
         if child:IsA("Frame") then child:Destroy() end
     end
@@ -790,25 +849,29 @@ local function refreshPlayerList()
 
             spectBtn.MouseButton1Click:Connect(function()
                 if spectatingPlayer == targetP then
-                    stopSpectating()
+                    stopSpectating(true)
                     showToast("Spectate", "Kamera kembali normal", ACCENT_BLUE)
                 else
-                    stopSpectating()
+                    -- Jika orbit sedang jalan, matikan orbit agar kamera tidak bentrok
+                    if isOrbiting then stopOrbit(false) end
+                    stopSpectating(true)
                     spectatingPlayer = targetP
                     spectatorConn = RunService.RenderStepped:Connect(function()
                         if spectatingPlayer then
                             local tHum = getHumanoid(spectatingPlayer)
-                            if tHum then 
-                                Camera.CameraSubject = tHum 
+                            if tHum then
+                                Camera.CameraSubject = tHum
                             end
-                        else stopSpectating() end
+                        else
+                            stopSpectating()
+                        end
                     end)
                     showToast("Spectate Target", "Mengamati " .. targetP.DisplayName, ACCENT_GREEN)
                 end
                 refreshPlayerList()
             end)
 
-            -- RIDE (DENGAN TAHAN RESPAWN PERSISTENT)
+            -- RIDE (OTOMATIS MATIKAN ORBIT JIKA BERPINDAH DARI ORBIT)
             local rideBtn = Instance.new("TextButton")
             rideBtn.Size = UDim2.fromOffset(36, 26)
             rideBtn.Position = UDim2.new(1, -82, 0.5, -13)
@@ -827,10 +890,16 @@ local function refreshPlayerList()
 
             rideBtn.MouseButton1Click:Connect(function()
                 if ridingPlayer == targetP then
-                    stopRide()
+                    stopRide(true)
                     showToast("Ride Player", "Berhenti menunggangi", ACCENT_BLUE)
                 else
-                    stopRide()
+                    if isOrbiting then
+                        stopOrbit(true)
+                    end
+                    if spectatingPlayer then
+                        stopSpectating(true)
+                    end
+                    stopRide(true)
                     ridingPlayer = targetP
                     rideConn = RunService.Heartbeat:Connect(function()
                         if ridingPlayer then
@@ -840,14 +909,16 @@ local function refreshPlayerList()
                                 myRoot.CFrame = CFrame.new(tRoot.Position + RIDE_OFFSET)
                                 myRoot.AssemblyLinearVelocity = Vector3.zero
                             end
-                        else stopRide() end
+                        else
+                            stopRide()
+                        end
                     end)
                     showToast("Ride Player", "Menunggangi " .. targetP.DisplayName, ACCENT_GREEN)
                 end
                 refreshPlayerList()
             end)
 
-            -- TP
+            -- TP (OTOMATIS MATIKAN ORBIT & RIDE AGAR LANGSUNG PINDAH)
             local tpBtn = Instance.new("TextButton")
             tpBtn.Size = UDim2.fromOffset(36, 26)
             tpBtn.Position = UDim2.new(1, -42, 0.5, -13)
@@ -865,12 +936,16 @@ local function refreshPlayerList()
             tCorner.Parent = tpBtn
 
             tpBtn.MouseButton1Click:Connect(function()
+                if isOrbiting then stopOrbit(true) end
+                if ridingPlayer then stopRide(true) end
                 local root = getRoot()
                 local tRoot = getRoot(targetP)
                 if root and tRoot then
                     root.CFrame = tRoot.CFrame * CFrame.new(0, 0, -3)
+                    root.AssemblyLinearVelocity = Vector3.zero
                     showToast("Teleport Player", "Teleport ke " .. targetP.DisplayName, ACCENT_BLUE)
                 end
+                refreshPlayerList()
             end)
         end
     end
@@ -880,22 +955,20 @@ end
 refreshPlayerList()
 Players.PlayerAdded:Connect(refreshPlayerList)
 Players.PlayerRemoving:Connect(function(p)
-    if spectatingPlayer == p then stopSpectating() end
-    if ridingPlayer == p then stopRide() end
+    if spectatingPlayer == p then stopSpectating(true) end
+    if ridingPlayer == p then stopRide(true) end
+    if selectedOrbitTarget == p then
+        stopOrbit(true)
+        selectedOrbitTarget = nil
+    end
     refreshPlayerList()
 end)
 
 -- ============================================================
--- 3. TAB TROLL (REVISED: PERSISTENT ORBIT ON RESPAWN)
+-- 3. TAB TROLL (VARIASI ORBIT + OTOMATIS MATIKAN RIDE/SPECT)
 -- ============================================================
 local trollPage = pages.Troll
 trollPage.CanvasSize = UDim2.new(0, 0, 0, 220)
-
-local selectedOrbitTarget = nil
-local orbitSpeed = 2.0
-local isOrbiting = false
-local orbitConn = nil
-local orbitAngle = 0
 
 local dropBtn = Instance.new("TextButton")
 dropBtn.Size = UDim2.new(1, -6, 0, 40)
@@ -1005,11 +1078,64 @@ dropBtn.MouseButton1Click:Connect(function()
     dropListFrame.Visible = not dropListFrame.Visible
 end)
 
-addSliderRow(trollPage, "Orbit Speed", 48, 1, 10, 2, function(val) orbitSpeed = val end)
+-- PILIHAN VARIASI ORBIT (CLASSIC / MAJU MUNDUR / ABSTRAK)
+local modeCard = Instance.new("Frame")
+modeCard.Size = UDim2.new(1, -6, 0, 42)
+modeCard.Position = UDim2.fromOffset(0, 48)
+modeCard.BackgroundColor3 = CARD_BG
+modeCard.BorderSizePixel = 0
+modeCard.ZIndex = 116
+modeCard.Parent = trollPage
 
-local orbitToggleBtn = Instance.new("TextButton")
+local modeCardCorner = Instance.new("UICorner")
+modeCardCorner.CornerRadius = UDim.new(0, 8)
+modeCardCorner.Parent = modeCard
+
+local modeOptions = {
+    { id = "Classic", label = "🌀 Classic" },
+    { id = "MajuMundur", label = "↕️ Maju-Mundur" },
+    { id = "Abstrak", label = "🔀 Abstrak" }
+}
+local modeButtons = {}
+
+local function refreshModeButtons()
+    for _, obj in ipairs(modeButtons) do
+        obj.Button.BackgroundColor3 = (orbitMode == obj.Id) and ACCENT_BLUE or BUTTON_BG
+    end
+end
+
+for i, opt in ipairs(modeOptions) do
+    local mBtn = Instance.new("TextButton")
+    mBtn.Size = UDim2.new(1 / 3, -6, 0, 28)
+    mBtn.Position = UDim2.new((i - 1) / 3, 4, 0.5, -14)
+    mBtn.BackgroundColor3 = (opt.id == orbitMode) and ACCENT_BLUE or BUTTON_BG
+    mBtn.BorderSizePixel = 0
+    mBtn.Text = opt.label
+    mBtn.TextColor3 = TEXT_MAIN
+    mBtn.TextSize = 9
+    mBtn.Font = Enum.Font.GothamBold
+    mBtn.AutoButtonColor = false
+    mBtn.ZIndex = 118
+    mBtn.Parent = modeCard
+
+    local mCorner = Instance.new("UICorner")
+    mCorner.CornerRadius = UDim.new(0, 6)
+    mCorner.Parent = mBtn
+
+    table.insert(modeButtons, { Id = opt.id, Button = mBtn })
+
+    mBtn.MouseButton1Click:Connect(function()
+        orbitMode = opt.id
+        refreshModeButtons()
+        showToast("Orbit Mode", "Mode diubah: " .. opt.label, ACCENT_BLUE)
+    end)
+end
+
+addSliderRow(trollPage, "Orbit Speed", 98, 1, 10, 2, function(val) orbitSpeed = val end)
+
+orbitToggleBtn = Instance.new("TextButton")
 orbitToggleBtn.Size = UDim2.new(1, -6, 0, 42)
-orbitToggleBtn.Position = UDim2.fromOffset(0, 104)
+orbitToggleBtn.Position = UDim2.fromOffset(0, 154)
 orbitToggleBtn.BackgroundColor3 = ACCENT_RED
 orbitToggleBtn.Text = "🌀 Start Orbit"
 orbitToggleBtn.TextColor3 = TEXT_MAIN
@@ -1023,64 +1149,77 @@ local orbitCorner = Instance.new("UICorner")
 orbitCorner.CornerRadius = UDim.new(0, 8)
 orbitCorner.Parent = orbitToggleBtn
 
-local function stopOrbit()
-    isOrbiting = false
-    if orbitConn then orbitConn:Disconnect() orbitConn = nil end
-    orbitToggleBtn.Text = "🌀 Start Orbit"
-    orbitToggleBtn.BackgroundColor3 = ACCENT_RED
-    
-    Camera.CameraType = Enum.CameraType.Custom
-    local hum = getHumanoid()
-    if hum then 
-        hum.PlatformStand = false
-        Camera.CameraSubject = hum 
-    end
-end
-
 orbitToggleBtn.MouseButton1Click:Connect(function()
     if isOrbiting then
-        stopOrbit()
+        stopOrbit(true)
         showToast("Orbit Troll", "Orbit & Spectate Dihentikan", ACCENT_BLUE)
     else
         if not selectedOrbitTarget then
             showToast("Orbit Troll", "Pilih target player dulu!", ACCENT_RED)
             return
         end
+
+        -- OTOMATIS MATIKAN RIDE & SPECTATE SEBELUM MULAI ORBIT
+        if ridingPlayer then stopRide(true) end
+        if spectatingPlayer then stopSpectating(true) end
+        refreshPlayerList()
+
         isOrbiting = true
         orbitToggleBtn.Text = "🛑 Stop Orbit"
         orbitToggleBtn.BackgroundColor3 = ACCENT_BLUE
-        showToast("Orbit Troll", "Orbiting & Spectating " .. selectedOrbitTarget.DisplayName, ACCENT_GREEN)
+        showToast("Orbit Troll", "Orbit (" .. orbitMode .. ") -> " .. selectedOrbitTarget.DisplayName, ACCENT_GREEN)
 
         orbitAngle = 0
+        abstractTimer = 0
         orbitConn = RunService.Heartbeat:Connect(function(dt)
-            if not isOrbiting or not selectedOrbitTarget then
-                stopOrbit()
+            if not isOrbiting or not selectedOrbitTarget or not selectedOrbitTarget.Parent then
+                stopOrbit(true)
                 return
             end
 
-            -- OTOMATIS AKTIFKAN PLATFORMSTAND KAMU JIKA HUMANOID KAMU ADA (RESPAWNED)
             local myHum = getHumanoid()
-            if myHum then 
-                myHum.PlatformStand = true 
+            if myHum then
+                myHum.PlatformStand = true
             end
 
-            -- AUTO SPECTATE PERSISTENT (JIKA TARGET RESPAWN / TERSEDIA)
             local targetHum = getHumanoid(selectedOrbitTarget)
             if targetHum and Camera.CameraSubject ~= targetHum then
                 Camera.CameraSubject = targetHum
             end
 
-            -- KALKULASI ORBIT (AKAN MENUNGGU DAN OTOMATIS MENEMPEL JIKA KARAKTER KAMU / TARGET MUNCUL)
             local myRoot = getRoot()
             local tRoot = getRoot(selectedOrbitTarget)
 
             if myRoot and tRoot then
                 orbitAngle = orbitAngle + (dt * orbitSpeed * 2.5)
-                local radius = 8
-                local x = tRoot.Position.X + math.cos(orbitAngle) * radius
-                local z = tRoot.Position.Z + math.sin(orbitAngle) * radius
-                local y = tRoot.Position.Y + 2
-                myRoot.CFrame = CFrame.new(Vector3.new(x, y, z), tRoot.Position)
+                local targetPos
+
+                if orbitMode == "MajuMundur" then
+                    -- Gerak maju-mundur searah hadap avatar target
+                    local dist = math.sin(orbitAngle) * 8
+                    targetPos = tRoot.Position + (tRoot.CFrame.LookVector * dist) + Vector3.new(0, 1.5, 0)
+                elseif orbitMode == "Abstrak" then
+                    -- Posisi terus berganti secara acak di sekitar target
+                    abstractTimer = abstractTimer + dt
+                    local interval = math.max(0.05, 0.35 - (orbitSpeed * 0.03))
+                    if abstractTimer >= interval then
+                        abstractTimer = 0
+                        local rx = math.random(-10, 10)
+                        local ry = math.random(-2, 8)
+                        local rz = math.random(-10, 10)
+                        abstractOffset = Vector3.new(rx, ry, rz)
+                    end
+                    targetPos = tRoot.Position + abstractOffset
+                else
+                    -- Classic circular orbit
+                    local radius = 8
+                    local x = tRoot.Position.X + math.cos(orbitAngle) * radius
+                    local z = tRoot.Position.Z + math.sin(orbitAngle) * radius
+                    local y = tRoot.Position.Y + 2
+                    targetPos = Vector3.new(x, y, z)
+                end
+
+                myRoot.CFrame = CFrame.new(targetPos, tRoot.Position)
                 myRoot.AssemblyLinearVelocity = Vector3.zero
             end
         end)
@@ -1170,10 +1309,11 @@ pages.Hack.Visible = true
 
 gui.Destroying:Connect(function()
     stopFly()
-    stopOrbit()
-    stopSpectating()
-    stopRide()
+    stopOrbit(true)
+    stopSpectating(true)
+    stopRide(true)
     if wallHackConn then wallHackConn:Disconnect() end
     if infJumpConn then infJumpConn:Disconnect() end
     if antiAFKConn then antiAFKConn:Disconnect() end
 end)
+w
